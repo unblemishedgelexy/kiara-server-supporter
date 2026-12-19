@@ -25,6 +25,7 @@ const PROVIDER_TIMEOUT_MS = 10_000;
 const PROVIDER_LEASE_BUFFER_MS = 5_000;
 const MAX_NEW_SESSION_WINDOW_MS = 90_000;
 const APPROVED_LIVE_MODELS = new Set([
+  'gemini-3.8-live',
   'gemini-3.1-flash-live-preview',
   'gemini-2.5-flash-native-audio-preview-12-2025',
   'gemini-2.5-flash-preview-native-audio-dialog',
@@ -139,38 +140,50 @@ async function readBody(request) {
   return Buffer.concat(chunks).toString('utf8');
 }
 
-function validatePayload(payload, now, systemInstructionHashes) {
+function getPayloadValidationErrorCode(payload, now, systemInstructionHashes) {
   const constraints = payload?.liveConnectConstraints;
   const config = constraints?.config;
   const expiration = Date.parse(payload?.expireTime);
   const newSessionExpiration = Date.parse(payload?.newSessionExpireTime);
-  if (!Number.isFinite(expiration)
-    || !Number.isFinite(newSessionExpiration)
-    || typeof constraints?.model !== 'string'
-    || !APPROVED_LIVE_MODELS.has(constraints.model)
-    || !config
-    || typeof config !== 'object'
-    || Array.isArray(config)
-    || !Array.isArray(config.responseModalities)
+  if (!Number.isFinite(expiration) || expiration <= now || expiration > now + 31 * 60_000) {
+    return 'INVALID_TOKEN_EXPIRATION';
+  }
+  if (
+    !Number.isFinite(newSessionExpiration)
+    || newSessionExpiration <= now
+    || newSessionExpiration > now + MAX_NEW_SESSION_WINDOW_MS
+    || newSessionExpiration > expiration
+  ) {
+    return 'INVALID_SESSION_EXPIRATION';
+  }
+  if (typeof constraints?.model !== 'string' || !APPROVED_LIVE_MODELS.has(constraints.model)) {
+    return 'MODEL_NOT_APPROVED';
+  }
+  if (!config || typeof config !== 'object' || Array.isArray(config)) {
+    return 'INVALID_LIVE_CONFIG';
+  }
+  if (
+    !Array.isArray(config.responseModalities)
     || config.responseModalities.length !== 1
     || config.responseModalities[0] !== 'AUDIO'
-    || typeof config.systemInstruction !== 'string'
-    || !config.systemInstruction.trim()
-    || config.systemInstruction.length > 48_000) {
-    return false;
+  ) {
+    return 'AUDIO_MODALITY_REQUIRED';
   }
+  if (
+    typeof config.systemInstruction !== 'string'
+    || !config.systemInstruction.trim()
+    || config.systemInstruction.length > 48_000
+  ) {
+    return 'INVALID_SYSTEM_INSTRUCTION';
+  }
+
   const instructionHash = createHash('sha256')
     .update(config.systemInstruction, 'utf8')
     .digest();
   const instructionIsApproved = systemInstructionHashes.some((hash) =>
     timingSafeEqual(Buffer.from(hash, 'hex'), instructionHash)
   );
-  return instructionIsApproved
-    && expiration > now
-    && expiration <= now + 31 * 60_000
-    && newSessionExpiration > now
-    && newSessionExpiration <= now + MAX_NEW_SESSION_WINDOW_MS
-    && newSessionExpiration <= expiration;
+  return instructionIsApproved ? null : 'SYSTEM_INSTRUCTION_HASH_NOT_APPROVED';
 }
 
 function createGatewayServer({
@@ -306,8 +319,12 @@ function createGatewayServer({
       sendJson(response, 400, { error: 'Request body must be valid JSON.' });
       return;
     }
-    if (!validatePayload(payload, now(), systemInstructionHashes)) {
-      sendJson(response, 400, { error: 'Live token request is invalid.' });
+    const validationErrorCode = getPayloadValidationErrorCode(payload, now(), systemInstructionHashes);
+    if (validationErrorCode) {
+      sendJson(response, 400, {
+        error: 'Live token request is invalid.',
+        code: `LIVE_TOKEN_${validationErrorCode}`,
+      });
       return;
     }
     if (activeRequests >= maxConcurrent) {
@@ -491,7 +508,11 @@ async function start() {
     requestsPerMinute: config.requestsPerMinute,
     quotaCooldownMs: config.quotaCooldownMs,
     providerTimeoutMs: config.providerTimeoutMs,
-    createToken: createGeminiTokenProvider({ credentials: config.credentials, redis }),
+    createToken: createGeminiTokenProvider({
+      credentials: config.credentials,
+      projectId: config.projectId,
+      redis,
+    }),
   });
 
   try {

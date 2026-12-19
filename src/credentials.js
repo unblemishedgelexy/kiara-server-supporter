@@ -60,14 +60,17 @@ function createCredentialPool(environment) {
       }
       locallyDisabled.set(fingerprint, Date.now() + ttlMs);
     },
-    getNext(disabledFingerprints = new Set()) {
+    getNext(disabledFingerprints = new Set(), startIndex = nextIndex) {
       const currentTime = Date.now();
       for (const [fingerprint, disabledUntil] of locallyDisabled) {
         if (disabledUntil <= currentTime) locallyDisabled.delete(fingerprint);
       }
 
+      const normalizedStartIndex = Number.isInteger(startIndex)
+        ? ((startIndex % credentials.length) + credentials.length) % credentials.length
+        : nextIndex;
       for (let offset = 0; offset < credentials.length; offset += 1) {
-        const index = (nextIndex + offset) % credentials.length;
+        const index = (normalizedStartIndex + offset) % credentials.length;
         const credential = credentials[index];
         if (
           !locallyDisabled.has(credential.fingerprint)

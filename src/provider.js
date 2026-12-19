@@ -1,5 +1,6 @@
 'use strict';
 
+const { createHash } = require('node:crypto');
 const { GoogleGenAI } = require('@google/genai');
 const { CREDENTIAL_SLOT_COUNT } = require('./credentials');
 
@@ -42,6 +43,7 @@ function classifyProviderError(error) {
 function createGeminiTokenProvider({
   credentials,
   redis,
+  projectId = 'default',
   apiVersion = 'v1alpha',
   createClient = (apiKey) => new GoogleGenAI({
     apiKey,
@@ -51,10 +53,23 @@ function createGeminiTokenProvider({
   if (!credentials || typeof credentials.getNext !== 'function') {
     throw new TypeError('A validated Gemini credential pool is required.');
   }
-  if (!redis || typeof redis.get !== 'function' || typeof redis.set !== 'function') {
-    throw new TypeError('A connected Redis client is required for credential state.');
+  if (
+    !redis
+    || typeof redis.get !== 'function'
+    || typeof redis.set !== 'function'
+    || typeof redis.incr !== 'function'
+  ) {
+    throw new TypeError('A connected Redis client with GET, SET, and INCR is required for credential state.');
+  }
+  if (typeof projectId !== 'string' || !projectId.trim()) {
+    throw new TypeError('A Gemini project ID is required for credential selection.');
   }
 
+  const projectTag = createHash('sha256')
+    .update(projectId.trim())
+    .digest('hex')
+    .slice(0, 24);
+  const roundRobinKey = `kiara:live-gateway:{${projectTag}}:credential-round-robin`;
   const disabledKey = (credential) =>
     `kiara:live-gateway:credential-disabled:${credential.slot}:${credential.fingerprint}`;
 
@@ -64,7 +79,9 @@ function createGeminiTokenProvider({
     let invalidCredentialError = null;
 
     while (skipped.size < maxSlots) {
-      const credential = credentials.getNext(skipped);
+      const selection = await redis.incr(roundRobinKey);
+      const startIndex = (Number(selection) - 1) % maxSlots;
+      const credential = credentials.getNext(skipped, startIndex);
       if (!credential) break;
 
       const disabled = await redis.get(disabledKey(credential));

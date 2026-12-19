@@ -49,6 +49,14 @@ class SharedMemoryRedis {
     return this.values.get(key)?.value || null;
   }
 
+  async incr(key) {
+    if (this.fail) throw new Error('test Redis outage');
+    this.expireValues();
+    const nextValue = Number(this.values.get(key)?.value || 0) + 1;
+    this.values.set(key, { value: String(nextValue), expiresAt: null });
+    return nextValue;
+  }
+
   async eval(script, { keys, arguments: args }) {
     if (this.fail) throw new Error('test Redis outage');
     this.expireValues();
@@ -130,7 +138,7 @@ function makePayload() {
     expireTime: new Date(Date.now() + 30 * 60_000).toISOString(),
     newSessionExpireTime: new Date(Date.now() + 60_000).toISOString(),
     liveConnectConstraints: {
-      model: 'gemini-3.1-flash-live-preview',
+      model: 'gemini-3.8-live',
       config: {
         responseModalities: ['AUDIO'],
         systemInstruction: 'test instruction',
@@ -295,6 +303,44 @@ test('does not log a provider API key or provider error message', async () => {
   }
 });
 
+test('shares round-robin credential selection across provider instances', async () => {
+  const environment = {
+    GEMINI_API_KEY_1: `AIza${'A'.repeat(30)}`,
+    GEMINI_API_KEY_2: `AIza${'B'.repeat(30)}`,
+    GEMINI_API_KEY_3: `AIza${'C'.repeat(30)}`,
+    GEMINI_CREDENTIAL_1_ENABLED: 'true',
+    GEMINI_CREDENTIAL_2_ENABLED: 'true',
+    GEMINI_CREDENTIAL_3_ENABLED: 'true',
+  };
+  const redis = new SharedMemoryRedis();
+  const selectedKeys = [];
+  const makeIssuer = () => createGeminiTokenProvider({
+    credentials: createCredentialPool(environment),
+    projectId: 'shared-round-robin-test-project',
+    redis,
+    createClient: (key) => ({
+      authTokens: {
+        create: async () => {
+          selectedKeys.push(key);
+          return { name: 'valid-token' };
+        },
+      },
+    }),
+  });
+  const firstReplica = makeIssuer();
+  const secondReplica = makeIssuer();
+
+  for (let request = 0; request < 6; request += 1) {
+    const issuer = request % 2 === 0 ? firstReplica : secondReplica;
+    await issuer(makePayload(), new AbortController().signal);
+  }
+
+  assert.deepEqual(
+    selectedKeys.map((key) => key.at(-1)),
+    ['A', 'B', 'C', 'A', 'B', 'C'],
+  );
+});
+
 test('enforces expiry, approved model, audio-only modality, and bounded instruction', async () => {
   let providerCalls = 0;
   const { url } = await startTestServer({
@@ -304,18 +350,38 @@ test('enforces expiry, approved model, audio-only modality, and bounded instruct
     },
   });
   const mutations = [
-    (payload) => { payload.expireTime = new Date(Date.now() + 32 * 60_000).toISOString(); },
-    (payload) => { payload.liveConnectConstraints.model = 'gemini-unapproved-model'; },
-    (payload) => { payload.liveConnectConstraints.config.responseModalities.push('TEXT'); },
-    (payload) => { payload.liveConnectConstraints.config.systemInstruction = ' '; },
-    (payload) => { payload.liveConnectConstraints.config.systemInstruction = 'different signed prompt'; },
-    (payload) => { payload.newSessionExpireTime = new Date(Date.now() + 120_000).toISOString(); },
+    {
+      code: 'LIVE_TOKEN_INVALID_TOKEN_EXPIRATION',
+      mutate: (payload) => { payload.expireTime = new Date(Date.now() + 32 * 60_000).toISOString(); },
+    },
+    {
+      code: 'LIVE_TOKEN_MODEL_NOT_APPROVED',
+      mutate: (payload) => { payload.liveConnectConstraints.model = 'gemini-unapproved-model'; },
+    },
+    {
+      code: 'LIVE_TOKEN_AUDIO_MODALITY_REQUIRED',
+      mutate: (payload) => { payload.liveConnectConstraints.config.responseModalities.push('TEXT'); },
+    },
+    {
+      code: 'LIVE_TOKEN_INVALID_SYSTEM_INSTRUCTION',
+      mutate: (payload) => { payload.liveConnectConstraints.config.systemInstruction = ' '; },
+    },
+    {
+      code: 'LIVE_TOKEN_SYSTEM_INSTRUCTION_HASH_NOT_APPROVED',
+      mutate: (payload) => { payload.liveConnectConstraints.config.systemInstruction = 'different signed prompt'; },
+    },
+    {
+      code: 'LIVE_TOKEN_INVALID_SESSION_EXPIRATION',
+      mutate: (payload) => { payload.newSessionExpireTime = new Date(Date.now() + 120_000).toISOString(); },
+    },
   ];
 
-  for (const mutate of mutations) {
+  for (const { code, mutate } of mutations) {
     const payload = makePayload();
     mutate(payload);
-    assert.equal((await postToken(url, JSON.stringify(payload))).status, 400);
+    const response = await postToken(url, JSON.stringify(payload));
+    assert.equal(response.status, 400);
+    assert.equal((await response.json()).code, code);
   }
   assert.equal(providerCalls, 0);
 });
