@@ -2,7 +2,7 @@
 
 This service is a separate, private Gemini Live ephemeral-token issuer. Keep it outside `kiara-server`. The primary Kiara backend remains responsible for user authentication, Redis admission, quotas, and session metering; it signs a short-lived internal request only after those checks pass. This gateway does not expose a user-facing authentication route or return the Gemini API key.
 
-The browser Live WebSocket flow uses ephemeral `auth_tokens` on API `v1beta` with the supported `gemini-live-1` model. Keep the model and API version aligned across the backend, gateway, and client.
+The browser Live WebSocket flow uses ephemeral `auth_tokens` on API `v1alpha` with `gemini-2.5-flash-native-audio-preview-12-2025`. Keep the model and API version aligned across the backend, gateway, and client.
 
 ## Deploy
 

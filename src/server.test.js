@@ -138,7 +138,7 @@ function makePayload() {
     expireTime: new Date(Date.now() + 30 * 60_000).toISOString(),
     newSessionExpireTime: new Date(Date.now() + 60_000).toISOString(),
     liveConnectConstraints: {
-      model: 'gemini-live-1',
+      model: 'gemini-2.5-flash-native-audio-preview-12-2025',
       config: {
         responseModalities: ['AUDIO'],
         systemInstruction: 'test instruction',
@@ -356,7 +356,7 @@ test('enforces expiry, approved model, audio-only modality, and bounded instruct
     },
     {
       code: 'LIVE_TOKEN_MODEL_NOT_APPROVED',
-      mutate: (payload) => { payload.liveConnectConstraints.model = 'gemini-3.8-live'; },
+      mutate: (payload) => { payload.liveConnectConstraints.model = 'gemini-live-1'; },
     },
     {
       code: 'LIVE_TOKEN_AUDIO_MODALITY_REQUIRED',

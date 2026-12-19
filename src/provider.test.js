@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
 
-test('creates ephemeral tokens using the v1beta Live API', async () => {
+test('creates ephemeral tokens using the v1alpha Live API', async () => {
   const providerPath = require.resolve('./provider');
   const sdkPath = require.resolve('@google/genai');
   const previousProvider = require.cache[providerPath];
@@ -51,13 +51,13 @@ test('creates ephemeral tokens using the v1beta Live API', async () => {
       expireTime: new Date(Date.now() + 30 * 60_000).toISOString(),
       newSessionExpireTime: new Date(Date.now() + 60_000).toISOString(),
       liveConnectConstraints: {
-        model: 'gemini-live-1',
+        model: 'gemini-2.5-flash-native-audio-preview-12-2025',
         config: { responseModalities: ['AUDIO'] },
       },
     }, new AbortController().signal);
 
     assert.equal(result.name, 'test-token');
-    assert.equal(clientOptions.httpOptions.apiVersion, 'v1beta');
+    assert.equal(clientOptions.httpOptions.apiVersion, 'v1alpha');
   } finally {
     delete require.cache[providerPath];
     if (previousProvider) require.cache[providerPath] = previousProvider;

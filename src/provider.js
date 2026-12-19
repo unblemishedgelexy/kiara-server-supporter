@@ -44,7 +44,7 @@ function createGeminiTokenProvider({
   credentials,
   redis,
   projectId = 'default',
-  apiVersion = 'v1beta',
+  apiVersion = 'v1alpha',
   createClient = (apiKey) => new GoogleGenAI({
     apiKey,
     httpOptions: { apiVersion },
