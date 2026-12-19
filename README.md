@@ -2,6 +2,8 @@
 
 This service is a separate, private Gemini Live ephemeral-token issuer. Keep it outside `kiara-server`. The primary Kiara backend remains responsible for user authentication, Redis admission, quotas, and session metering; it signs a short-lived internal request only after those checks pass. This gateway does not expose a user-facing authentication route or return the Gemini API key.
 
+The browser Live WebSocket flow uses ephemeral `auth_tokens` on API `v1beta` with the supported `gemini-live-1` model. Keep the model and API version aligned across the backend, gateway, and client.
+
 ## Deploy
 
 1. Deploy this folder as its own Node.js 20+ service with `npm ci` and `npm start`. For local development/test only, startup loads this folder's `.env` file without overriding variables already set in the process. Production must set `NODE_ENV=production` in the service manager and inject secrets there; production startup does not load `.env`.

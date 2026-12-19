@@ -25,12 +25,7 @@ const PROVIDER_TIMEOUT_MS = 10_000;
 const PROVIDER_LEASE_BUFFER_MS = 5_000;
 const MAX_NEW_SESSION_WINDOW_MS = 90_000;
 const APPROVED_LIVE_MODELS = new Set([
-  'gemini-3.8-live',
-  'gemini-3.1-flash-live-preview',
-  'gemini-2.5-flash-native-audio-preview-12-2025',
-  'gemini-2.5-flash-preview-native-audio-dialog',
-  'gemini-2.0-flash-live-001',
-  'gemini-2.0-flash-live-preview-04-09',
+  'gemini-live-1',
 ]);
 
 function signRequest(secret, timestamp, nonce, body) {
